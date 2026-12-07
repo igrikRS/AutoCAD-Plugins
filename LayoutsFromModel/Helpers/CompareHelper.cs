@@ -43,7 +43,7 @@ namespace LayoutsFromModel
         /// <returns>Отсортированную коллекцию листов в строковом виде</returns>
         public static string AlphanumericCompare(string input)
         {
-            return Regex.Replace(input, "[0-9.]+", match => match.Value.PadLeft(10, '0'));
+            return Regex.Replace(input, @"\d+", match => match.Value.PadLeft(10, '0'));
         }
     }
 }
