@@ -168,7 +168,7 @@ namespace LayoutsFromModel
             acad.SetSystemVariable("TILEMODE", 1);
 
             // Включаем массово viewports
-            layoutCreator.SetViewportsOn(viewportIds);
+            layoutCreator.SetViewportsEnabled(viewportIds, true);
 
             if (creationCancelled)
             {

@@ -35,7 +35,7 @@ namespace LayoutsFromModel
         {
             var viewportIds = new List<ObjectId>();
             bool result = CreateLayout(borders, viewportIds, null);
-            SetViewportsOn(viewportIds);
+            SetViewportsEnabled(viewportIds, true);
             return result;
         }
 
@@ -178,10 +178,10 @@ namespace LayoutsFromModel
         }
 
         /// <summary>
-        /// Устанавливает коллекции видовых экранов параметр "Вкл" = Да.
+        /// Переключает параметр "Вкл" для коллекции видовых экранов.
         /// </summary>
         /// <param name="viewportIds">Коллекция видовых экранов</param>
-        internal void SetViewportsOn(ICollection<ObjectId> viewportIds)
+        internal void SetViewportsEnabled(ICollection<ObjectId> viewportIds, bool enabled)
         {
             if (viewportIds.Count == 0)
                 return;
@@ -191,7 +191,7 @@ namespace LayoutsFromModel
                 foreach (ObjectId viewportId in viewportIds)
                 {
                     Viewport viewport = (Viewport)tr.GetObject(viewportId, OpenMode.ForWrite);
-                    viewport.On = true;
+                    viewport.On = enabled;
                 }
 
                 tr.Commit();
@@ -324,11 +324,56 @@ namespace LayoutsFromModel
 
             LayoutManager layoutManager = LayoutManager.Current;
             string retainedLayoutName = layouts[0].Value;
-            layoutManager.CurrentLayout = retainedLayoutName;
 
-            for (int i = 1; i < layouts.Count; i++)
+            // Делаем сохраняемый лист активным, чтобы именно его BlockTableRecord
+            // стал специальным *PAPER_SPACE, который нельзя удалять напрямую.
+            layoutManager.CurrentLayout = retainedLayoutName;
+            Autodesk.AutoCAD.ApplicationServices.Application.SetSystemVariable("TILEMODE", 1);
+
+            using (Transaction tr = wdb.TransactionManager.StartTransaction())
             {
-                layoutManager.DeleteLayout(layouts[i].Value);
+                DBDictionary dictionary =
+                    (DBDictionary)tr.GetObject(wdb.LayoutDictionaryId, OpenMode.ForWrite);
+
+                for (int i = 1; i < layouts.Count; i++)
+                {
+                    ObjectId layoutId = dictionary.GetAt(layouts[i].Value);
+                    Layout layout = (Layout)tr.GetObject(layoutId, OpenMode.ForWrite);
+                    BlockTableRecord paperSpace = (BlockTableRecord)tr.GetObject(
+                        layout.BlockTableRecordId,
+                        OpenMode.ForWrite);
+
+                    if (string.Equals(
+                        paperSpace.Name,
+                        BlockTableRecord.PaperSpace,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException(
+                            "Попытка удалить активный BlockTableRecord листа " +
+                            layout.LayoutName);
+                    }
+
+                    var entityIds = new List<ObjectId>();
+                    foreach (ObjectId entityId in paperSpace)
+                    {
+                        entityIds.Add(entityId);
+                    }
+
+                    foreach (ObjectId entityId in entityIds)
+                    {
+                        DBObject entity = tr.GetObject(entityId, OpenMode.ForWrite);
+                        entity.Erase(true);
+                    }
+
+                    dictionary.Remove(layoutId);
+                    layout.Erase(true);
+                    if (!paperSpace.IsErased)
+                    {
+                        paperSpace.Erase(true);
+                    }
+                }
+
+                tr.Commit();
             }
 
             if (!string.Equals(retainedLayoutName, "Y", StringComparison.OrdinalIgnoreCase))
@@ -336,8 +381,7 @@ namespace LayoutsFromModel
                 layoutManager.RenameLayout(retainedLayoutName, "Y");
             }
 
-            Autodesk.AutoCAD.ApplicationServices.Application.SetSystemVariable("TILEMODE", 1);
-
+            ed.Regen();
             ed.WriteMessage(
                 "\nСуществующие листы удалены. Оставшийся лист переименован в \"Y\".\n");
         }
