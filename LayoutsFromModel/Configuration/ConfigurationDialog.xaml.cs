@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -114,7 +115,7 @@ namespace LayoutsFromModel.Configuration
                 return;
 
             string selectedBlockName = null;
-            string selectedTagName = null;
+            List<string> tagNames = null;
             using (document.Editor.StartUserInteraction(this))
             {
                 while (true)
@@ -127,7 +128,7 @@ namespace LayoutsFromModel.Configuration
                     if (blockResult.Status != PromptStatus.OK)
                         return;
 
-                    List<string> tagNames = new List<string>();
+                    tagNames = new List<string>();
                     HashSet<string> uniqueTagNames = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
                     using (Transaction transaction = document.Database.TransactionManager.StartTransaction())
                     {
@@ -158,29 +159,133 @@ namespace LayoutsFromModel.Configuration
                         continue;
                     }
 
-                    document.Editor.WriteMessage("\nДоступные теги для указания номера листа:");
-                    for (int i = 0; i < tagNames.Count; i++)
-                        document.Editor.WriteMessage($"\n  {i + 1}. {tagNames[i]}");
-
-                    PromptIntegerOptions tagOptions = new PromptIntegerOptions(
-                        $"\nВведите номер тега [1-{tagNames.Count}]:")
-                    {
-                        AllowNone = false,
-                        LowerLimit = 1,
-                        UpperLimit = tagNames.Count
-                    };
-
-                    PromptIntegerResult tagResult = document.Editor.GetInteger(tagOptions);
-                    if (tagResult.Status != PromptStatus.OK)
-                        return;
-
-                    selectedTagName = tagNames[tagResult.Value - 1];
                     break;
                 }
             }
 
+            tagNames.Sort(StringComparer.CurrentCultureIgnoreCase);
+            TagSelectionDialog tagDialog = new TagSelectionDialog(tagNames)
+            {
+                Owner = this
+            };
+            if (tagDialog.ShowDialog() != true)
+                return;
+
             txtBlockName.Text = selectedBlockName;
-            txtTagName.Text = selectedTagName;
+            txtTagName.Text = tagDialog.SelectedTagName;
+        }
+
+        /// <summary>
+        /// Модальное окно выбора тега блока.
+        /// </summary>
+        private sealed class TagSelectionDialog : Window
+        {
+            public string SelectedTagName { get; private set; }
+
+            public TagSelectionDialog(IList<string> tagNames)
+            {
+                Title = "Выбор тега блока";
+                WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                ShowInTaskbar = false;
+                ResizeMode = ResizeMode.NoResize;
+                MinWidth = 300;
+                MinHeight = 180;
+
+                int columns = GetColumnsCount(tagNames.Count);
+                int maximumTagLength = 0;
+                foreach (string tagName in tagNames)
+                    maximumTagLength = Math.Max(maximumTagLength, tagName.Length);
+
+                double buttonWidth = Math.Min(260, Math.Max(150, maximumTagLength * 8 + 30));
+                Rect workArea = SystemParameters.WorkArea;
+                Width = Math.Min(workArea.Width * 0.85, columns * (buttonWidth + 8) + 32);
+                MaxHeight = workArea.Height * 0.85;
+                SizeToContent = SizeToContent.Height;
+
+                DockPanel root = new DockPanel
+                {
+                    Margin = new Thickness(10)
+                };
+
+                TextBlock caption = new TextBlock
+                {
+                    Text = "Выберите тег для номера листа:",
+                    Margin = new Thickness(2, 0, 2, 8),
+                    FontWeight = FontWeights.SemiBold
+                };
+                DockPanel.SetDock(caption, Dock.Top);
+                root.Children.Add(caption);
+
+                Button cancelButton = new Button
+                {
+                    Content = "Отмена",
+                    IsCancel = true,
+                    Width = 100,
+                    Height = 26,
+                    Margin = new Thickness(0, 8, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right
+                };
+                DockPanel.SetDock(cancelButton, Dock.Bottom);
+                root.Children.Add(cancelButton);
+
+                UniformGrid buttonsGrid = new UniformGrid
+                {
+                    Columns = columns
+                };
+                foreach (string tagName in tagNames)
+                {
+                    Button tagButton = new Button
+                    {
+                        Content = new TextBlock
+                        {
+                            Text = tagName,
+                            TextAlignment = System.Windows.TextAlignment.Center,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        },
+                        Tag = tagName,
+                        ToolTip = tagName,
+                        Height = 26,
+                        Margin = new Thickness(3)
+                    };
+                    tagButton.Click += OnTagButtonClick;
+                    buttonsGrid.Children.Add(tagButton);
+                }
+
+                ScrollViewer scrollViewer = new ScrollViewer
+                {
+                    Content = buttonsGrid,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                };
+                root.Children.Add(scrollViewer);
+
+                Content = root;
+            }
+
+            /// <summary>
+            /// Получить количество колонок тегов.
+            /// </summary>
+            private static int GetColumnsCount(int tagsCount)
+            {
+                if (tagsCount <= 4)
+                    return 1;
+                if (tagsCount <= 12)
+                    return 2;
+                if (tagsCount <= 24)
+                    return 3;
+                if (tagsCount <= 40)
+                    return 4;
+                return 5;
+            }
+            /// <summary>
+            /// При клике на кнопку тега.
+            /// </summary>
+            private void OnTagButtonClick(object sender, RoutedEventArgs e)
+            {
+                Button button = (Button)sender;
+                SelectedTagName = (string)button.Tag;
+                DialogResult = true;
+            }
         }
     }
 }
