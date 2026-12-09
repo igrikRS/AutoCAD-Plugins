@@ -105,22 +105,53 @@ namespace LayoutsFromModel
 
             Editor ed = acad.DocumentManager.MdiActiveDocument.Editor;
 
+            LayoutCreator layoutCreator = new LayoutCreator();
+            int existingLayoutsCount = layoutCreator.GetPaperLayoutCount();
+            int availableLayoutsCount = Math.Max(
+                0,
+                LayoutCreator.MaximumPaperLayoutCount - existingLayoutsCount);
+            int layoutsToCreateCount = Math.Min(borders.Count, availableLayoutsCount);
+
+            if (layoutsToCreateCount < borders.Count)
+            {
+                System.Windows.MessageBox.Show(
+                    string.Format(
+                        "В чертеже уже существует листов: {0}.\n" +
+                        "AutoCAD допускает не более {1} листов в одном чертеже.\n" +
+                        "Из найденных {2} листов будет создано: {3}.",
+                        existingLayoutsCount,
+                        LayoutCreator.MaximumPaperLayoutCount,
+                        borders.Count,
+                        layoutsToCreateCount),
+                    "Ограничение количества листов",
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Warning);
+            }
+
+            if (layoutsToCreateCount == 0)
+            {
+                ed.WriteMessage(
+                    "\nСоздание листов невозможно: достигнут предел AutoCAD в {0} листов.\n",
+                    LayoutCreator.MaximumPaperLayoutCount);
+                return;
+            }
+
             Stopwatch stopwatch = new Stopwatch();
             stopwatch.Start();
 
-            LayoutCreator layoutCreator = new LayoutCreator();
             EscapeCancellation cancellation = new EscapeCancellation();
             bool creationCancelled = false;
+            int createdLayoutsCount = 0;
 
             // Коллекция созданных viewports, которые необходимо будет включить массово.
             // Для ускоренного создания листов - создание необходимо производить:
             //  - viewport.On = false
             var viewportIds = new List<ObjectId>();
 
-            var progressDialog = new LayoutsProgressDialog(borders.Count);
+            var progressDialog = new LayoutsProgressDialog(layoutsToCreateCount);
             acad.ShowModelessWindow(progressDialog);
             progressDialog.CenterOnAutoCadMonitor(acad.MainWindow.Handle);
-            progressDialog.UpdateProgress(0, borders.Count);
+            progressDialog.UpdateProgress(0, layoutsToCreateCount);
 
             try
             {
@@ -129,6 +160,11 @@ namespace LayoutsFromModel
                 {
                     foreach (DrawingBorders border in borders)
                     {
+                        if (createdLayoutsCount >= layoutsToCreateCount)
+                        {
+                            break;
+                        }
+
                         int createdBefore = viewportIds.Count;
                         bool continueCreation = layoutCreator.CreateLayout(
                             border,
@@ -138,9 +174,10 @@ namespace LayoutsFromModel
 
                         if (viewportIds.Count > createdBefore)
                         {
+                            createdLayoutsCount++;
                             progressDialog.UpdateProgress(
-                                viewportIds.Count,
-                                borders.Count);
+                                createdLayoutsCount,
+                                layoutsToCreateCount);
                         }
 
                         if (!continueCreation)

@@ -13,6 +13,8 @@ namespace LayoutsFromModel
     /// </summary>
     public class LayoutCreator
     {
+        public const int MaximumPaperLayoutCount = 255;
+
         Database wdb;
         Editor ed;
         int counter;
@@ -25,6 +27,34 @@ namespace LayoutsFromModel
             this.wdb = HostApplicationServices.WorkingDatabase;
             this.ed = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument.Editor;
             counter = 1;
+        }
+
+        /// <summary>
+        /// Возвращает количество листов пространства листа в текущем чертеже.
+        /// Вкладка модели в результат не включается.
+        /// </summary>
+        public int GetPaperLayoutCount()
+        {
+            int layoutCount = 0;
+
+            using (Transaction tr = wdb.TransactionManager.StartTransaction())
+            {
+                DBDictionary dictionary =
+                    (DBDictionary)tr.GetObject(wdb.LayoutDictionaryId, OpenMode.ForRead);
+
+                foreach (DBDictionaryEntry entry in dictionary)
+                {
+                    Layout layout = (Layout)tr.GetObject(entry.Value, OpenMode.ForRead);
+                    if (!layout.ModelType)
+                    {
+                        layoutCount++;
+                    }
+                }
+
+                tr.Commit();
+            }
+
+            return layoutCount;
         }
 
         /// <summary>
