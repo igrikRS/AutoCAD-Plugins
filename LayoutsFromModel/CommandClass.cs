@@ -40,7 +40,8 @@ namespace LayoutsFromModel
                 {
                     case LayoutsCreationAction.AutomaticBlocks:
                         bordersBuilder = new UserAutoBlocksBordersBuilder();
-                        requestInitialBorderIndex = false;
+                        requestInitialBorderIndex = string.IsNullOrWhiteSpace(
+                            Configuration.AppConfig.Instance.TagName);
                         break;
                     case LayoutsCreationAction.AutomaticSpdsFormats:
                         bordersBuilder = new UserSpdsFormatBordersBuilder();

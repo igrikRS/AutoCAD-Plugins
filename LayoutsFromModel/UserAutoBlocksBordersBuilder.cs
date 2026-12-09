@@ -1,9 +1,8 @@
 ﻿/*
  * Description:    Автоматическое создание листов из вхождений блоков на чертеже (только в пространстве модели):
- *                  - все создаваемые листы сортируются в возрастающем порядке по номеру листа (атрибут в блоке)
- *                  - блоки с пустым атрибутом    не используются в создании листов
+ *                  - если задан тег, листы сортируются и именуются по значению атрибута
+ *                  - если тег не задан, блоки сортируются по Y, затем по X, а листы нумеруются последовательно
  *                  - блоки на непечатаемых слоях не используются в создании листов
- *                  - имя листа автоматически берётся из атрибута в блоке
  */
 using System;
 using System.Collections.Generic;
@@ -38,7 +37,8 @@ namespace LayoutsFromModel
             try
             {
                 blockname = GetBordersBlockName();
-                tagname = GetBordersTagName();
+                tagname = Configuration.AppConfig.Instance.TagName;
+                bool useBlockTag = !string.IsNullOrWhiteSpace(tagname);
 
                 using (Transaction tr = _wdb.TransactionManager.StartTransaction())
                 {
@@ -53,6 +53,8 @@ namespace LayoutsFromModel
                         return borders;
                     }
                     ObjectId btrId = bt[blockname];
+                    ObjectId modelId = bt[BlockTableRecord.ModelSpace];
+                    LayerTable lt = (LayerTable)tr.GetObject(_wdb.LayerTableId, OpenMode.ForRead);
 
                     PromptSelectionResult res = ed.SelectImplied();
 
@@ -62,29 +64,57 @@ namespace LayoutsFromModel
                             .GetObjectIds()
                             .Where(id => id.ObjectClass.Name == "AcDbBlockReference")
                             .Where(id => ((BlockReference)tr.GetObject(id, OpenMode.ForRead)).DynamicBlockTableRecord == btrId)
-                            .Where(id => IsBlockHasAttribute(tr, tagname, (BlockReference)tr.GetObject(id, OpenMode.ForRead)));
+                            .Select(id => (BlockReference)tr.GetObject(id, OpenMode.ForRead))
+                            .Where(blockRef => IsSuitableBlock(
+                                tr,
+                                lt,
+                                modelId,
+                                tagname,
+                                useBlockTag,
+                                blockRef))
+                            .Select(blockRef => blockRef.ObjectId);
                     }
                     else
                     {
-                        blockRefIds = GetBlockAllReferences(btrId);
+                        blockRefIds = GetBlockAllReferences(btrId, tagname, useBlockTag);
                     }
 
-                    blockRefIds = blockRefIds
-                        .Select(n => (BlockReference)tr.GetObject(n, OpenMode.ForRead))
-                        .OrderBy(n => CompareHelper.AlphanumericCompare(GetBlockAttribute(tr, tagname, n)))
-                        .Select(n => n.ObjectId)
-                        .ToArray();
+                    IEnumerable<BlockReference> blockRefs = blockRefIds
+                        .Select(id => (BlockReference)tr.GetObject(id, OpenMode.ForRead));
+
+                    blockRefIds = useBlockTag
+                        ? blockRefs
+                            .OrderBy(blockRef => CompareHelper.AlphanumericCompare(
+                                GetBlockAttribute(tr, tagname, blockRef)))
+                            .Select(blockRef => blockRef.ObjectId)
+                            .ToArray()
+                        : blockRefs
+                            .OrderBy(blockRef => blockRef.Position.Y)
+                            .ThenBy(blockRef => blockRef.Position.X)
+                            .Select(blockRef => blockRef.ObjectId)
+                            .ToArray();
+
+                    int borderIndex = InitialBorderIndex;
 
                     foreach (var brefId in blockRefIds)
                     {
                         try
                         {
-                            string borderName = string.Format("{0}{1}{2}",
-                                        Configuration.AppConfig.Instance.Prefix,
-                                        GetBlockAttribute(tr, tagname, (BlockReference)tr.GetObject(brefId, OpenMode.ForRead)),
-                                        Configuration.AppConfig.Instance.Suffix);
+                            string borderNumber = useBlockTag
+                                ? GetBlockAttribute(
+                                    tr,
+                                    tagname,
+                                    (BlockReference)tr.GetObject(brefId, OpenMode.ForRead))
+                                : borderIndex.ToString();
+                            string borderName = string.Format(
+                                "{0}{1}{2}",
+                                Configuration.AppConfig.Instance.Prefix,
+                                borderNumber,
+                                Configuration.AppConfig.Instance.Suffix);
 
                             borders.Add(CreateBorder(brefId, borderName));
+                            if (!useBlockTag)
+                                borderIndex++;
                         }
                         catch (Exception ex)
                         {
@@ -106,7 +136,10 @@ namespace LayoutsFromModel
 
             if (borders.Count < 1)
             {
-                ed.WriteMessage($"\n\nНе найдено блоков с именем \"{blockname}\" и тегом \"{tagname}\".\n");
+                if (string.IsNullOrWhiteSpace(tagname))
+                    ed.WriteMessage($"\n\nНе найдено блоков с именем \"{blockname}\".\n");
+                else
+                    ed.WriteMessage($"\n\nНе найдено блоков с именем \"{blockname}\" и тегом \"{tagname}\".\n");
             }
 
             return borders;
@@ -125,23 +158,13 @@ namespace LayoutsFromModel
         }
 
         /// <summary>
-        /// Возвращает настроенное имя атрибута номера листа.
-        /// </summary>
-        private string GetBordersTagName()
-        {
-            string tagname = Configuration.AppConfig.Instance.TagName;
-
-            if (string.IsNullOrEmpty(tagname))
-                throw new System.Exception("Не задано название атрибута в блок-рамке!");
-            return tagname;
-        }
-
-        /// <summary>
         /// Возвращает подходящие вхождения блока из пространства модели.
         /// </summary>
-        private List<ObjectId> GetBlockAllReferences(ObjectId blockId)
+        private List<ObjectId> GetBlockAllReferences(
+            ObjectId blockId,
+            string tagname,
+            bool useBlockTag)
         {
-            string tagname = GetBordersTagName();
             List<ObjectId> result = null;
             using (Transaction tr = _wdb.TransactionManager.StartTransaction())
             {
@@ -154,13 +177,41 @@ namespace LayoutsFromModel
 
                 result = btr.GetAllBlockReferenceIds(true)
                     .Select(n => (BlockReference)tr.GetObject(n, OpenMode.ForRead))
-                    .Where(n => (n.OwnerId == modelId && ((LayerTableRecord)tr.GetObject(lt[n.Layer], OpenMode.ForRead)).IsPlottable
-                                                                          && IsBlockHasAttribute(tr, tagname, n) ))
+                    .Where(n => IsSuitableBlock(
+                        tr,
+                        lt,
+                        modelId,
+                        tagname,
+                        useBlockTag,
+                        n))
                     .Select(n => n.ObjectId)
                     .ToList();
                 tr.Commit();
             }
             return result;
+        }
+
+        /// <summary>
+        /// Проверяет пространство, печатаемость слоя и, при необходимости, атрибут блока.
+        /// </summary>
+        private bool IsSuitableBlock(
+            Transaction tr,
+            LayerTable layerTable,
+            ObjectId modelId,
+            string tagname,
+            bool useBlockTag,
+            BlockReference blockRef)
+        {
+            if (blockRef.OwnerId != modelId)
+                return false;
+
+            LayerTableRecord layer = (LayerTableRecord)tr.GetObject(
+                layerTable[blockRef.Layer],
+                OpenMode.ForRead);
+            if (!layer.IsPlottable)
+                return false;
+
+            return !useBlockTag || IsBlockHasAttribute(tr, tagname, blockRef);
         }
 
         /// <summary>
