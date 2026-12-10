@@ -38,7 +38,7 @@ namespace LayoutsFromModel
             {
                 blockname = GetBordersBlockName();
                 tagname = Configuration.AppConfig.Instance.TagName;
-                bool useBlockTag = !string.IsNullOrWhiteSpace(tagname);
+                bool isUseBlockTag = !string.IsNullOrWhiteSpace(tagname);
 
                 using (Transaction tr = _wdb.TransactionManager.StartTransaction())
                 {
@@ -47,9 +47,7 @@ namespace LayoutsFromModel
                     BlockTable bt = (BlockTable)tr.GetObject(_wdb.BlockTableId, OpenMode.ForRead);
                     if (!bt.Has(blockname))
                     {
-                        ed.WriteMessage(
-                            "\nБлоков с именем \"{0}\" на чертеже нет!\n",
-                            blockname);
+                        ed.WriteMessage("\nБлоков с именем \"{0}\" на чертеже нет!\n", blockname);
                         return borders;
                     }
                     ObjectId btrId = bt[blockname];
@@ -65,34 +63,35 @@ namespace LayoutsFromModel
                             .Where(id => id.ObjectClass.Name == "AcDbBlockReference")
                             .Where(id => ((BlockReference)tr.GetObject(id, OpenMode.ForRead)).DynamicBlockTableRecord == btrId)
                             .Select(id => (BlockReference)tr.GetObject(id, OpenMode.ForRead))
-                            .Where(blockRef => IsSuitableBlock(
-                                tr,
-                                lt,
-                                modelId,
-                                tagname,
-                                useBlockTag,
-                                blockRef))
+                            .Where(blockRef => IsSuitableBlock(tr, lt, modelId, tagname, isUseBlockTag, blockRef))
                             .Select(blockRef => blockRef.ObjectId);
                     }
                     else
                     {
-                        blockRefIds = GetBlockAllReferences(btrId, tagname, useBlockTag);
+                        blockRefIds = GetBlockAllReferences(btrId, tagname, isUseBlockTag);
                     }
 
                     IEnumerable<BlockReference> blockRefs = blockRefIds
                         .Select(id => (BlockReference)tr.GetObject(id, OpenMode.ForRead));
 
-                    blockRefIds = useBlockTag
-                        ? blockRefs
+                    if (isUseBlockTag)
+                    {
+                        ed.WriteMessage("\nСортировка выполняется по тегу блока.");
+                        blockRefIds = blockRefs
                             .OrderBy(blockRef => CompareHelper.AlphanumericCompare(
                                 GetBlockAttribute(tr, tagname, blockRef)))
                             .Select(blockRef => blockRef.ObjectId)
-                            .ToArray()
-                        : blockRefs
+                            .ToArray();
+                    }
+                    else // без тега:
+                    {
+                        ed.WriteMessage("\nСортировка выполняется по X, потом по Y.");
+                        blockRefIds = blockRefs
                             .OrderBy(blockRef => blockRef.Position.Y)
                             .ThenBy(blockRef => blockRef.Position.X)
                             .Select(blockRef => blockRef.ObjectId)
                             .ToArray();
+                    }
 
                     int borderIndex = InitialBorderIndex;
 
@@ -100,12 +99,10 @@ namespace LayoutsFromModel
                     {
                         try
                         {
-                            string borderNumber = useBlockTag
-                                ? GetBlockAttribute(
-                                    tr,
-                                    tagname,
-                                    (BlockReference)tr.GetObject(brefId, OpenMode.ForRead))
+                            string borderNumber = isUseBlockTag
+                                ? GetBlockAttribute(tr, tagname, (BlockReference)tr.GetObject(brefId, OpenMode.ForRead))
                                 : borderIndex.ToString();
+
                             string borderName = string.Format(
                                 "{0}{1}{2}",
                                 Configuration.AppConfig.Instance.Prefix,
@@ -113,15 +110,13 @@ namespace LayoutsFromModel
                                 Configuration.AppConfig.Instance.Suffix);
 
                             borders.Add(CreateBorder(brefId, borderName));
-                            if (!useBlockTag)
-                                borderIndex++;
+
+                            if (!isUseBlockTag)
+                                ++borderIndex;
                         }
                         catch (Exception ex)
                         {
-                            ed.WriteMessage(
-                                "\nПропущен блок {0}: {1}",
-                                brefId.Handle,
-                                ex.Message);
+                            ed.WriteMessage("\nПропущен блок {0}: {1}", brefId.Handle, ex.Message);
                         }
                     }
 
@@ -177,13 +172,7 @@ namespace LayoutsFromModel
 
                 result = btr.GetAllBlockReferenceIds(true)
                     .Select(n => (BlockReference)tr.GetObject(n, OpenMode.ForRead))
-                    .Where(n => IsSuitableBlock(
-                        tr,
-                        lt,
-                        modelId,
-                        tagname,
-                        useBlockTag,
-                        n))
+                    .Where(n => IsSuitableBlock(tr, lt, modelId, tagname, useBlockTag, n))
                     .Select(n => n.ObjectId)
                     .ToList();
                 tr.Commit();
