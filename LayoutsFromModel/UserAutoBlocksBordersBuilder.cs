@@ -85,9 +85,11 @@ namespace LayoutsFromModel
                     }
                     else // без тега:
                     {
+                        const double rowTolerance = 10.0;
+
                         ed.WriteMessage("\nСортировка выполняется по X, потом по Y.");
                         blockRefIds = blockRefs
-                            .OrderBy(blockRef => blockRef.Position.Y)
+                            .OrderBy(blockRef => Math.Round(blockRef.Position.Y / rowTolerance))
                             .ThenBy(blockRef => blockRef.Position.X)
                             .Select(blockRef => blockRef.ObjectId)
                             .ToArray();
